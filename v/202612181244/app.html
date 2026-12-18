@@ -1,0 +1,1094 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<title>Seguimiento de salud</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232a78d6'/%3E%3Cpath d='M5 17h6l3-7 4 13 3-6h6' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+// Configuración de la página. Lo único que hay que tocar el día del deploy es API_URL.
+window.SALUD_CONFIG = {
+  // URL de la implementación de salud_api.gs (Apps Script), termina en /exec
+  API_URL: 'https://script.google.com/macros/s/AKfycbxSG323yrdjSdUK2Us3mzUzlDEPGSGrmngSwbrnkiGIklxZcmsrmP6tuCq7P1Qz-Ed-/exec',
+  // Metas opcionales: aparecen como línea de referencia en los gráficos (null = sin meta)
+  META_PESO: null,
+  META_PASOS: 8000,
+  META_PROTEINA: 140, // g por día (igual que META_PROTEINA en telegram_bot.gs)
+};
+</script>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f6f5f2;
+  --surface: #fcfcfb;
+  --surface-2: #f0efec;
+  --border: #e4e2dc;
+  --grid: #ebe9e4;
+  --text: #0b0b0b;
+  --text-2: #52514e;
+  --text-3: #7a7974;
+  --s1: #2a78d6;  /* azul */
+  --s2: #eb6834;  /* naranja */
+  --s3: #1baf7a;  /* aqua */
+  --seq-1: #cde2fb; --seq-2: #86b6ef; --seq-3: #3987e5; --seq-4: #1c5cab; --seq-5: #104281;
+  --good: #1a8a4a; --bad: #c8382c; --warn: #b26b00;
+  --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1a1a19; --surface-2: #232321; --border: #2e2e2b; --grid: #2a2a28;
+    --text: #ffffff; --text-2: #c3c2b7; --text-3: #8f8e86;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+    --seq-1: #263a52; --seq-2: #184f95; --seq-3: #256abf; --seq-4: #5598e7; --seq-5: #9ec5f4;
+    --good: #4cc27e; --bad: #ef6b60; --warn: #e3a33a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1a1a19; --surface-2: #232321; --border: #2e2e2b; --grid: #2a2a28;
+  --text: #ffffff; --text-2: #c3c2b7; --text-3: #8f8e86;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+  --seq-1: #263a52; --seq-2: #184f95; --seq-3: #256abf; --seq-4: #5598e7; --seq-5: #9ec5f4;
+  --good: #4cc27e; --bad: #ef6b60; --warn: #e3a33a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 15px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.num { font-variant-numeric: tabular-nums; }
+button, input { font: inherit; color: inherit; }
+
+/* ---------- login ---------- */
+#login { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
+.login-card {
+  width: 100%; max-width: 360px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 18px; padding: 28px 24px;
+}
+.login-card h1 { font-size: 20px; margin: 0 0 4px; }
+.login-card p { margin: 0 0 20px; color: var(--text-2); font-size: 14px; }
+.login-card input[type=password] {
+  width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--bg); outline: none;
+}
+.login-card input[type=password]:focus { border-color: var(--s1); }
+.login-card label.check { display: flex; gap: 8px; align-items: center; margin: 14px 0 18px; font-size: 14px; color: var(--text-2); }
+.btn {
+  border: 0; border-radius: 10px; padding: 11px 16px; background: var(--s1); color: #fff;
+  font-weight: 600; cursor: pointer; width: 100%;
+}
+.btn:disabled { opacity: .6; cursor: wait; }
+.err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
+
+/* ---------- app ---------- */
+#app { display: none; max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+header.top { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
+header.top h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+.sub { color: var(--text-3); font-size: 13px; }
+.top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; color: var(--text-2); font-size: 14px; }
+.seg button[aria-pressed=true] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.ghost { border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 6px 12px; cursor: pointer; font-size: 14px; color: var(--text-2); }
+.demo-banner { background: var(--surface-2); border: 1px dashed var(--border); border-radius: 10px; padding: 8px 12px; font-size: 13px; color: var(--text-2); margin-bottom: 14px; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 14px 12px; min-width: 0; }
+.tile .k { font-size: 12.5px; color: var(--text-2); font-weight: 500; }
+.tile .v { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margin-top: 2px; line-height: 1.15; }
+.tile .v small { font-size: 14px; font-weight: 500; color: var(--text-2); margin-left: 2px; }
+.tile .d { font-size: 12.5px; color: var(--text-3); margin-top: 4px; }
+.up-good, .down-good { font-weight: 600; }
+.good { color: var(--good); } .bad { color: var(--bad); } .neutral { color: var(--text-2); }
+
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; min-width: 0; }
+.card.wide { grid-column: 1 / -1; }
+.card h2 { font-size: 15px; margin: 0; font-weight: 600; }
+.card .hint { font-size: 12.5px; color: var(--text-3); margin: 2px 0 10px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--text-2); margin: 0 0 8px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend i.line { height: 2px; border-radius: 1px; vertical-align: 3px; width: 14px; }
+.legend i.dot { border-radius: 50%; }
+.chart { position: relative; height: 240px; }
+.chart.short { height: 190px; }
+.empty { display: grid; place-items: center; height: 100%; color: var(--text-3); font-size: 14px; text-align: center; padding: 0 12px; }
+
+/* constancia */
+.cal-wrap { overflow-x: auto; }
+.cal { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 16px); gap: 3px; width: max-content; }
+.cal .c { width: 16px; height: 16px; border-radius: 4px; background: var(--surface-2); }
+.cal .c.l1 { background: var(--seq-2); } .cal .c.l2 { background: var(--seq-3); } .cal .c.l3 { background: var(--seq-5); }
+.cal .c.fut { background: transparent; }
+.cal-legend { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-3); margin-top: 8px; }
+.cal-legend .c { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-3); font-weight: 500; font-size: 12.5px; }
+.table-wrap { overflow-x: auto; }
+
+/* notas */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chip { border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 14px; color: var(--text); }
+.chip[aria-pressed=true] { background: var(--s1); border-color: var(--s1); color: #fff; }
+.nota-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.nota-row input[type=text], .nota-row input[type=date] {
+  padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); outline: none; min-width: 0;
+}
+.nota-row input[type=text] { flex: 1 1 200px; }
+.nota-row input:focus { border-color: var(--s1); }
+.nota-row .btn { width: auto; }
+.msg { font-size: 13px; min-height: 18px; margin-top: 8px; color: var(--text-2); }
+.notas-list { list-style: none; margin: 0; padding: 0; font-size: 14px; max-height: 300px; overflow-y: auto; }
+.notas-list li { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.notas-list li.noche { font-size: 12.5px; color: var(--text-3); font-weight: 500; border: 0; padding: 10px 0 2px; }
+.notas-list .det { color: var(--text-2); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notas-list button { border: 0; background: none; color: var(--text-3); cursor: pointer; padding: 0 4px; font-size: 13px; }
+.notas-list button:hover { color: var(--bad); }
+#tbEfecto td { vertical-align: top; }
+#tbEfecto .small { font-size: 12px; }
+
+footer { color: var(--text-3); font-size: 12px; margin-top: 24px; text-align: center; }
+
+@media (max-width: 760px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile .v { font-size: 22px; }
+  .chart { height: 210px; }
+}
+</style>
+</head>
+<body>
+
+<section id="login">
+  <form class="login-card" id="loginForm" autocomplete="on">
+    <h1>Seguimiento de salud</h1>
+    <p>Balanza diaria + Polar. Acceso privado.</p>
+    <input type="text" name="username" value="fabri" autocomplete="username" hidden>
+    <input type="password" id="pw" placeholder="Contraseña" autocomplete="current-password" required autofocus>
+    <label class="check"><input type="checkbox" id="remember" checked> Recordarme en este dispositivo</label>
+    <button class="btn" id="loginBtn" type="submit">Entrar</button>
+    <div class="err" id="loginErr" role="alert"></div>
+  </form>
+</section>
+
+<main id="app">
+  <header class="top">
+    <div>
+      <h1>Seguimiento de salud</h1>
+      <div class="sub" id="updated"></div>
+    </div>
+    <div class="top-actions">
+      <div class="seg" role="group" aria-label="Período">
+        <button data-range="30">30 días</button>
+        <button data-range="90">90 días</button>
+        <button data-range="all">Todo</button>
+      </div>
+      <a class="ghost" href="vacaciones-brasil/" style="text-decoration:none">Vacaciones Brasil</a>
+      <button class="ghost" id="reload" title="Volver a cargar los datos">Actualizar</button>
+      <button class="ghost" id="logout">Salir</button>
+    </div>
+  </header>
+  <div id="demoBanner" class="demo-banner" hidden>Modo demo: el peso es inventado, los datos de Polar son reales de la PC.</div>
+
+  <section class="tiles" id="tiles"></section>
+
+  <section class="grid">
+    <div class="card wide">
+      <h2>Peso</h2>
+      <div class="hint">Cada pesaje y la media de los últimos 7 días, que es la que importa: el peso diario sube y baja por agua y comida.</div>
+      <div class="legend" id="lgPeso"></div>
+      <div class="chart"><canvas id="chPeso"></canvas></div>
+    </div>
+    <div class="card wide">
+      <h2>Grasa y músculo en kg</h2>
+      <div class="hint" id="hintKg"></div>
+      <div class="legend" id="lgKg"></div>
+      <div class="chart"><canvas id="chKg"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Composición corporal</h2>
+      <div class="hint">Grasa y músculo esquelético (Omron BF511). La balanza de bioimpedancia varía con el agua del cuerpo: mirá la media de 7 días, no el punto suelto.</div>
+      <div class="legend" id="lgComp"></div>
+      <div class="chart short"><canvas id="chComp"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Cintura</h2>
+      <div class="hint">Una vez por semana con /cintura. Para la grasa visceral es mejor indicador que la balanza.</div>
+      <div class="chart short"><canvas id="chCintura"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Proteína</h2>
+      <div class="hint" id="hintProt">Estimada por día con /comida.</div>
+      <div class="legend" id="lgProt"></div>
+      <div class="chart short"><canvas id="chProt"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Constancia</h2>
+      <div class="hint">Últimas 16 semanas. Cada día suma por: pesaje, meta de pasos y entrenamiento (reloj o /gym).</div>
+      <div class="cal-wrap"><div class="cal" id="cal"></div></div>
+      <div class="cal-legend">Menos <span class="c" style="background:var(--surface-2)"></span><span class="c" style="background:var(--seq-2)"></span><span class="c" style="background:var(--seq-3)"></span><span class="c" style="background:var(--seq-5)"></span> Más</div>
+    </div>
+    <div class="card wide">
+      <h2>Calorías</h2>
+      <div class="hint" id="hintKcal">Estimadas a partir de las fotos de comida que mandás al bot.</div>
+      <div class="legend" id="lgKcal"></div>
+      <div class="chart short"><canvas id="chKcal"></canvas></div>
+    </div>
+    <div class="card wide">
+      <h2>Hora de dormir</h2>
+      <div class="hint" id="hintDormir"></div>
+      <div class="legend" id="lgDormir"></div>
+      <div class="chart"><canvas id="chDormir"></canvas></div>
+    </div>
+    <div class="card wide">
+      <h2>Sueño</h2>
+      <div class="hint">Horas por fase cada noche (Polar). Puntaje de sueño en el detalle al pasar el dedo.</div>
+      <div class="legend" id="lgSueno"></div>
+      <div class="chart"><canvas id="chSueno"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Variabilidad cardíaca (HRV)</h2>
+      <div class="hint">Promedio nocturno en ms. Más alto suele indicar mejor recuperación; compará contra tu media de 7 días.</div>
+      <div class="legend" id="lgHrv"></div>
+      <div class="chart short"><canvas id="chHrv"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Frecuencia cardíaca nocturna</h2>
+      <div class="hint">Promedio durante el sueño, en latidos por minuto. Bajar con el tiempo es buena señal.</div>
+      <div class="legend" id="lgFc"></div>
+      <div class="chart short"><canvas id="chFc"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Anotar un hábito</h2>
+      <div class="hint">Lo que hiciste esa tarde/noche y puede influir en el sueño. Lo que no anotes cuenta como "no lo hice", así que conviene ser constante. También desde Telegram con /nota.</div>
+      <div class="chips" id="chipsNota"></div>
+      <div class="nota-row" id="cenaRow" hidden style="margin-bottom:8px">
+        <div class="seg" role="group" aria-label="Cómo fue la cena">
+          <button type="button" data-cena="normal">🙂 Normal</button>
+          <button type="button" data-cena="mucho">🍝 Comí mucho</button>
+          <button type="button" data-cena="pesada">🧱 Me cayó pesada</button>
+        </div>
+      </div>
+      <div class="nota-row">
+        <input type="text" id="notaDet" maxlength="300" placeholder="Detalle opcional (cantidad, hora…)">
+      </div>
+      <div class="nota-row" style="margin-top:8px">
+        <div class="seg" role="group" aria-label="Noche">
+          <button type="button" data-noche="0">Esta noche</button>
+          <button type="button" data-noche="-1">Anoche</button>
+        </div>
+        <input type="date" id="notaFecha" aria-label="Otra fecha">
+        <button class="btn" id="notaBtn" type="button">Guardar</button>
+      </div>
+      <div class="msg" id="notaMsg" role="status"></div>
+    </div>
+    <div class="card">
+      <h2>Notas recientes</h2>
+      <div class="hint">Agrupadas por noche, con el sueño de esa noche (Polar lo fecha al día siguiente).</div>
+      <ul class="notas-list" id="notasList"></ul>
+    </div>
+    <div class="card wide">
+      <h2>Efecto en el sueño</h2>
+      <div class="hint">Promedio de las noches con cada hábito y, abajo, la diferencia con las noches sin él (desde la primera nota). El pádel cambia el sueño por sí solo, así que se separa: los hábitos se comparan solo entre noches sin pádel, y el diclofenac solo entre noches de pádel (con vs. sin diclofenac). Las noches de pádel salen del reloj y de /gym. Con menos de 10 noches es solo una pista.</div>
+      <div class="table-wrap"><table id="tbEfecto"></table></div>
+    </div>
+    <div class="card wide">
+      <h2>Pasos</h2>
+      <div class="hint" id="hintPasos"></div>
+      <div class="legend" id="lgPasos"></div>
+      <div class="chart short"><canvas id="chPasos"></canvas></div>
+    </div>
+    <div class="card wide">
+      <h2>Subidas de escalera</h2>
+      <div class="hint" id="hintEsc"></div>
+      <div class="legend" id="lgEsc"></div>
+      <div class="chart"><canvas id="chEsc"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Últimos pesajes</h2>
+      <div class="table-wrap"><table id="tbPesajes"></table></div>
+    </div>
+    <div class="card">
+      <h2>Entrenamientos</h2>
+      <div class="table-wrap"><table id="tbEj"></table></div>
+    </div>
+  </section>
+  <footer id="foot"></footer>
+</main>
+
+<script>
+(() => {
+  const CFG = window.SALUD_CONFIG || {};
+  // Tienen que coincidir con web_clave.py
+  const SAL = 'salud-fabri/v1';
+  const ITERACIONES = 310000;
+  const KEY_STORE = 'salud.clave';
+  const RANGE_STORE = 'salud.rango';
+
+  const $ = s => document.querySelector(s);
+  const store = {
+    get(k) { try { return localStorage.getItem(k) || sessionStorage.getItem(k); } catch { return null; } },
+    set(k, v, persist) { try { (persist ? localStorage : sessionStorage).setItem(k, v); } catch {} },
+    del(k) { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch {} },
+  };
+
+  const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const DEMO = isLocal && new URLSearchParams(location.search).has('demo');
+
+  let DATA = null;
+  let range = store.get(RANGE_STORE) || '90';
+  const charts = {};
+
+  // ---------- acceso ----------
+
+  async function derivar(pw) {
+    const enc = new TextEncoder();
+    const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(SAL), iterations: ITERACIONES }, base, 256);
+    return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function pedirDatos(clave) {
+    if (DEMO) {
+      const r = await fetch('../dev/datos_demo.json', { cache: 'no-store' });
+      return r.json();
+    }
+    if (!CFG.API_URL) throw new Error('Falta API_URL en config.js');
+    // text/plain evita el preflight de CORS que Apps Script no contesta
+    const r = await fetch(CFG.API_URL, { method: 'POST', body: JSON.stringify({ accion: 'leer', clave }) });
+    if (!r.ok) throw new Error('La API respondió ' + r.status);
+    return r.json();
+  }
+
+  async function entrar(clave, persist) {
+    const d = await pedirDatos(clave);
+    if (!d.ok) {
+      store.del(KEY_STORE);
+      throw new Error(d.error === 'clave' ? 'Contraseña incorrecta.' : (d.error || 'Error de la API'));
+    }
+    store.set(KEY_STORE, clave, persist);
+    DATA = d;
+    $('#login').style.display = 'none';
+    $('#app').style.display = 'block';
+    $('#demoBanner').hidden = !d.demo;
+    render();
+  }
+
+  $('#loginForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = $('#loginBtn');
+    btn.disabled = true; btn.textContent = 'Entrando…'; $('#loginErr').textContent = '';
+    try {
+      const clave = DEMO ? 'demo' : await derivar($('#pw').value);
+      await entrar(clave, $('#remember').checked);
+    } catch (err) {
+      $('#loginErr').textContent = err.message;
+    } finally {
+      btn.disabled = false; btn.textContent = 'Entrar';
+    }
+  });
+
+  $('#logout').addEventListener('click', () => { store.del(KEY_STORE); location.reload(); });
+  $('#reload').addEventListener('click', async () => {
+    const b = $('#reload'); b.textContent = 'Cargando…';
+    try { await entrar(store.get(KEY_STORE), !!localStorage.getItem(KEY_STORE)); }
+    catch (err) { alert(err.message); }
+    b.textContent = 'Actualizar';
+  });
+  document.querySelectorAll('[data-range]').forEach(b => b.addEventListener('click', () => {
+    range = b.dataset.range; store.set(RANGE_STORE, range, true); render();
+  }));
+
+  // ---------- utilidades ----------
+
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+  const hoy = iso(new Date());
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  const corta = s => { const d = parse(s); return `${d.getDate()} ${MESES[d.getMonth()]}`; };
+  const larga = s => { const d = parse(s); return `${DIAS[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };
+  const fmt = (v, dec = 1) => v == null || isNaN(v) ? '–' : Number(v).toLocaleString('es-AR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const hm = h => { if (h == null) return '–'; const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const mean = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+  const RECARGA = { 1: 'muy mala', 2: 'mala', 3: 'comprometida', 4: 'normal', 5: 'buena', 6: 'muy buena' };
+
+  function dias(desde, hasta) {
+    const out = []; for (let d = desde; d <= hasta; d = addDays(d, 1)) out.push(d); return out;
+  }
+  function porFecha(arr) { const m = {}; (arr || []).forEach(o => { m[o.fecha] = o; }); return m; }
+  // media móvil por calendario: promedio de los valores de los últimos n días (los que haya)
+  function mediaMovil(fechas, mapa, campo, n = 7) {
+    return fechas.map(f => {
+      const vals = []; for (let i = 0; i < n; i++) { const o = mapa[addDays(f, -i)]; if (o && o[campo] != null) vals.push(o[campo]); }
+      return vals.length >= 2 ? +mean(vals).toFixed(2) : null;
+    });
+  }
+  function delta(v, dec, menosEsMejor) {
+    if (v == null || isNaN(v)) return '';
+    const r = Math.round(v * 10 ** dec) / 10 ** dec;
+    if (r === 0) return `<span class="neutral">= sin cambio</span>`;
+    const cls = (r < 0) === menosEsMejor ? 'good' : 'bad';
+    return `<span class="${cls} num">${r > 0 ? '+' : '−'}${fmt(Math.abs(r), dec)}</span>`;
+  }
+
+  // ---------- render ----------
+
+  function render() {
+    document.querySelectorAll('[data-range]').forEach(b => b.setAttribute('aria-pressed', b.dataset.range === range));
+    const bal = (DATA.balanza || []).slice().sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.hora || '').localeCompare(b.hora || ''));
+    // si hay más de un pesaje el mismo día, vale el primero; los marcados "no en ayunas" no cuentan
+    // para gráficos, medias ni tiles (solo aparecen en la tabla de pesajes)
+    const balDia = {}; bal.forEach(o => { if (o.ayunas !== false && !balDia[o.fecha]) balDia[o.fecha] = o; });
+    // kg de grasa y de músculo = peso x porcentaje de la balanza
+    Object.values(balDia).forEach(o => { o.grasa_kg = o.peso != null && o.grasa != null ? +(o.peso * o.grasa / 100).toFixed(2) : null; o.musculo_kg = o.peso != null && o.musculo != null ? +(o.peso * o.musculo / 100).toFixed(2) : null; });
+    const pol = porFecha(DATA.polar);
+    const ej = entrenamientos();
+
+    const primeras = [Object.keys(balDia)[0], (DATA.polar || [])[0]?.fecha].filter(Boolean).sort();
+    const inicio = primeras[0] || hoy;
+    const desde = range === 'all' ? inicio : [addDays(hoy, -(+range - 1)), inicio].sort()[1];
+    const F = dias(desde, hoy);
+
+    $('#updated').innerHTML = [
+      bal.length ? `Último pesaje: ${larga(bal[bal.length - 1].fecha)}` : 'Sin pesajes todavía',
+      DATA.polar_actualizado ? `Polar: ${new Date(DATA.polar_actualizado).toLocaleString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : null,
+    ].filter(Boolean).join(' · ');
+
+    const prot = proteinaPorDia();
+    const cint = (DATA.medidas || []).filter(m => m.cintura_cm != null).sort((a, b) => (a.fecha + (a.hora || '')).localeCompare(b.fecha + (b.hora || '')));
+
+    renderTiles(bal, balDia, pol, ej, prot, cint);
+    renderPeso(F, balDia);
+    renderComp(F, balDia);
+    renderKg(F, balDia);
+    renderCintura(F, cint);
+    renderProteina(F, prot);
+    renderKcal(F);
+    renderDormir(F, pol);
+    renderSueno(F, pol);
+    renderLinea('chHrv', '#lgHrv', F, pol, 'hrv', 'HRV', 'ms', css('--s3'));
+    renderLinea('chFc', '#lgFc', F, pol, 'fc_noche', 'FC nocturna', 'lpm', css('--s2'));
+    renderPasos(F, pol);
+    renderEscaleras();
+    renderCal(balDia, pol, ej);
+    renderTablas(bal, ej);
+    renderNotas(pol);
+    $('#foot').textContent = `Datos al ${new Date(DATA.generado).toLocaleString('es-AR')}`;
+  }
+
+  function tile(k, v, unidad, d) {
+    return `<div class="tile"><div class="k">${k}</div><div class="v num">${v}${unidad ? `<small>${unidad}</small>` : ''}</div><div class="d">${d || '&nbsp;'}</div></div>`;
+  }
+
+  function renderTiles(bal, balDia, pol, ej, prot, cint) {
+    const t = [];
+    const ult = bal.filter(o => o.ayunas !== false).pop();
+    if (ult) {
+      const fechas = Object.keys(balDia);
+      const prim = balDia[fechas[0]];
+      // media de 7 días al último pesaje vs. la de la semana anterior
+      const m7 = (f, campo) => { const v = []; for (let i = 0; i < 7; i++) { const o = balDia[addDays(f, -i)]; if (o?.[campo] != null) v.push(o[campo]); } return mean(v); };
+      const pesoM = m7(ult.fecha, 'peso'), pesoAntes = m7(addDays(ult.fecha, -7), 'peso');
+      t.push(tile('Peso · media 7 días', fmt(pesoM), 'kg',
+        [`último ${fmt(ult.peso)}`, pesoAntes != null ? `${delta(pesoM - pesoAntes, 1, true)} vs. semana anterior` : (fechas.length > 1 ? `${delta(ult.peso - prim.peso, 1, true)} desde el inicio` : 'primer registro')].join(' · ')));
+      const grasaM = m7(ult.fecha, 'grasa'), grasaAntes = m7(addDays(ult.fecha, -7), 'grasa');
+      t.push(tile('Grasa · media 7 días', fmt(grasaM), '%',
+        [`último ${fmt(ult.grasa)}`, grasaAntes != null ? `${delta(grasaM - grasaAntes, 1, true)} vs. semana anterior` : ''].filter(Boolean).join(' · ')));
+      t.push(tile('Músculo esquelético', fmt(ult.musculo), '%', fechas.length > 1 ? `${delta(ult.musculo - prim.musculo, 1, false)} desde el inicio` : ''));
+      t.push(tile('Grasa visceral', fmt(ult.visceral, 0), '', `nivel 1–30 · IMC ${fmt(ult.imc)}`));
+    } else {
+      t.push(tile('Peso', '–', '', 'cargá el primer pesaje con el bot'));
+    }
+    const noches = Object.values(pol).filter(o => o.sueno_h != null).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const n = noches[noches.length - 1];
+    if (n) {
+      const prom7 = mean(noches.slice(-7).map(o => o.sueno_h));
+      t.push(tile('Sueño', hm(n.sueno_h), '', `puntaje ${n.sueno_score ?? '–'} · prom. 7 noches ${hm(prom7)}`));
+    }
+    const rec = Object.values(pol).filter(o => o.hrv != null).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const r = rec[rec.length - 1];
+    if (r) t.push(tile('Recarga nocturna', r.hrv, 'ms HRV', `${RECARGA[r.recarga] || ''}${r.fc_noche ? ` · FC ${r.fc_noche} lpm` : ''}`));
+    const act = Object.values(pol).filter(o => o.pasos != null && o.fecha < hoy).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    if (act.length) {
+      const p7 = mean(act.slice(-7).map(o => o.pasos));
+      t.push(tile('Pasos', Math.round(p7).toLocaleString('es-AR'), '/día', `promedio 7 días · ${corta(act[act.length - 1].fecha)}: ${(act[act.length - 1].pasos || 0).toLocaleString('es-AR')}`));
+    }
+    const ej30 = ej.filter(e => e.fecha > addDays(hoy, -30));
+    const fuerza7 = ej.filter(e => e.fecha > addDays(hoy, -7) && FUERZA.includes(e.tipo)).length;
+    t.push(tile('Entrenamientos', ej30.length, '', `últimos 30 días · fuerza en 7 días: ${fuerza7} de 3`));
+    if (cint.length) {
+      const u = cint[cint.length - 1], p = cint[0];
+      t.push(tile('Cintura', fmt(u.cintura_cm), 'cm', cint.length > 1 ? `${delta(u.cintura_cm - p.cintura_cm, 1, true)} desde el ${corta(p.fecha)}` : `medida el ${corta(u.fecha)}`));
+    }
+    const diasProt = Object.keys(prot).filter(f => f < hoy && f > addDays(hoy, -8));
+    if (diasProt.length || prot[hoy]) {
+      const meta = CFG.META_PROTEINA;
+      const pm = mean(diasProt.map(f => prot[f]));
+      t.push(tile('Proteína hoy', Math.round(prot[hoy] || 0), meta ? `/ ${meta} g` : 'g',
+        pm != null ? `promedio 7 días: ${Math.round(pm)} g (${diasProt.length} días anotados)` : 'primer día anotado'));
+    }
+    $('#tiles').innerHTML = t.join('');
+  }
+
+  // ---------- gráficos ----------
+
+  function base(F, opts = {}) {
+    const grid = css('--grid'), txt = css('--text-3');
+    Chart.defaults.font.family = 'Inter, system-ui, sans-serif';
+    Chart.defaults.font.size = 12;
+    return {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: css('--surface'), titleColor: css('--text'), bodyColor: css('--text-2'),
+          borderColor: css('--border'), borderWidth: 1, padding: 10, boxPadding: 4, usePointStyle: true,
+          callbacks: { title: it => larga(F[it[0].dataIndex]), ...(opts.callbacks || {}) },
+          filter: it => it.raw != null,
+        },
+      },
+      scales: {
+        x: {
+          grid: { display: false }, border: { color: grid },
+          ticks: { color: txt, maxRotation: 0, autoSkip: true, maxTicksLimit: 7, callback: (_, i) => corta(F[i]) },
+          stacked: !!opts.stacked,
+        },
+        y: {
+          grid: { color: grid }, border: { display: false },
+          ticks: { color: txt, maxTicksLimit: 5, callback: v => Number(v).toLocaleString('es-AR') },
+          beginAtZero: !!opts.zero, stacked: !!opts.stacked, ...(opts.y || {}),
+        },
+      },
+    };
+  }
+
+  function dibujar(id, config, hayDatos, vacio) {
+    if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    const canvas = document.getElementById(id);
+    const box = canvas.parentElement;
+    box.querySelector('.empty')?.remove();
+    canvas.style.display = hayDatos ? '' : 'none';
+    if (!hayDatos) { box.insertAdjacentHTML('beforeend', `<div class="empty">${vacio || 'Todavía no hay datos en este período.'}</div>`); return; }
+    charts[id] = new Chart(canvas, config);
+  }
+
+  function leyenda(id, items) {
+    $(id).innerHTML = items.map(([nombre, color, tipo]) => `<span><i class="${tipo || ''}" style="background:${color}"></i>${nombre}</span>`).join('');
+  }
+
+  function metaDataset(F, valor, nombre) {
+    return { type: 'line', label: nombre, data: F.map(() => valor), borderColor: css('--text-3'), borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, pointHitRadius: 0 };
+  }
+
+  // Línea escalonada con el promedio de cada semana (lunes a domingo). valor(f) → número o null (null = no cuenta).
+  function promSemanalDataset(F, valor) {
+    const lunes = f => addDays(f, -((parse(f).getDay() + 6) % 7));
+    const grupos = {};
+    F.forEach(f => { const v = valor(f); if (v != null) (grupos[lunes(f)] = grupos[lunes(f)] || []).push(v); });
+    return {
+      type: 'line', label: 'Promedio semanal', data: F.map(f => grupos[lunes(f)] ? mean(grupos[lunes(f)]) : null),
+      borderColor: css('--text'), borderWidth: 2, stepped: 'middle', pointRadius: 0, pointHitRadius: 0,
+      stack: 'promSemanal', order: -1, spanGaps: false,
+    };
+  }
+  const LEY_PROM = () => ['Promedio semanal', css('--text'), 'line'];
+
+  function renderPeso(F, balDia) {
+    const s1 = css('--s1');
+    const diario = F.map(f => balDia[f]?.peso ?? null);
+    const ds = [
+      { label: 'Pesaje', data: diario, showLine: false, pointRadius: 4, pointHoverRadius: 6, pointBackgroundColor: css('--surface'), pointBorderColor: s1, pointBorderWidth: 2 },
+      { label: 'Media 7 días', data: mediaMovil(F, balDia, 'peso'), borderColor: s1, borderWidth: 2.5, pointRadius: 0, tension: .3, spanGaps: true },
+    ];
+    const ley = [['Pesaje', s1, 'dot'], ['Media 7 días', s1, 'line']];
+    if (CFG.META_PESO) { ds.push(metaDataset(F, CFG.META_PESO, 'Meta')); ley.push([`Meta ${fmt(CFG.META_PESO)} kg`, css('--text-3'), 'line']); }
+    leyenda('#lgPeso', ley);
+    const o = base(F, { callbacks: { label: it => ` ${it.dataset.label}: ${fmt(it.raw)} kg` } });
+    dibujar('chPeso', { type: 'line', data: { labels: F, datasets: ds }, options: o }, diario.some(v => v != null),
+      'Todavía no hay pesajes en este período. Se cargan con el bot de Telegram.');
+  }
+
+  // puntos de cada día + línea de la media de 7 días
+  function serieConMedia(F, mapa, campo, label, color) {
+    return [
+      { label, data: F.map(f => mapa[f]?.[campo] ?? null), showLine: false, pointRadius: 2.5, pointHoverRadius: 5, pointBackgroundColor: css('--surface'), pointBorderColor: color, pointBorderWidth: 1.5 },
+      { label: label + ' (media 7 días)', data: mediaMovil(F, mapa, campo), borderColor: color, backgroundColor: color, borderWidth: 2.5, pointRadius: 0, tension: .3, spanGaps: true },
+    ];
+  }
+
+  function renderComp(F, balDia) {
+    const s1 = css('--s1'), s2 = css('--s2');
+    leyenda('#lgComp', [['Grasa corporal', s2, 'line'], ['Músculo esquelético', s1, 'line'], ['Pesaje', css('--text-3'), 'dot']]);
+    const o = base(F, { callbacks: { label: it => ` ${it.dataset.label}: ${fmt(it.raw)} %` } });
+    const ds = serieConMedia(F, balDia, 'grasa', 'Grasa', s2).concat(serieConMedia(F, balDia, 'musculo', 'Músculo', s1));
+    dibujar('chComp', { type: 'line', data: { labels: F, datasets: ds }, options: o }, F.some(f => balDia[f]));
+  }
+
+  // grasa y músculo en kg (peso x %): una sola figura con puntos diarios y media de 7 días
+  function renderKg(F, balDia) {
+    const s1 = css('--s1'), s2 = css('--s2');
+    leyenda('#lgKg', [['Grasa corporal', s2, 'line'], ['Músculo esquelético', s1, 'line'], ['Pesaje', css('--text-3'), 'dot']]);
+    const todos = Object.keys(balDia).sort().map(f => balDia[f]);
+    const m7 = (arr, k) => mean(arr.map(o => o[k]));
+    const ini = todos.slice(0, 7), fin = todos.slice(-7);
+    $('#hintKg').textContent = todos.length >= 14
+      ? `Media de los primeros 7 pesajes → últimos 7: grasa ${fmt(m7(ini, 'grasa_kg'))} → ${fmt(m7(fin, 'grasa_kg'))} kg, músculo ${fmt(m7(ini, 'musculo_kg'))} → ${fmt(m7(fin, 'musculo_kg'))} kg. Se calcula como peso × porcentaje de la balanza; la balanza varía mucho de un día a otro (±1 kg), mirá la línea de 7 días.`
+      : 'Peso × porcentaje de la balanza.';
+    const o = base(F, { callbacks: { label: it => ` ${it.dataset.label}: ${fmt(it.raw)} kg` } });
+    const ds = serieConMedia(F, balDia, 'grasa_kg', 'Grasa', s2).concat(serieConMedia(F, balDia, 'musculo_kg', 'Músculo', s1));
+    o.scales.y.ticks.callback = v => fmt(v, 0);
+    dibujar('chKg', { type: 'line', data: { labels: F, datasets: ds }, options: o }, F.some(f => balDia[f]?.grasa_kg != null));
+  }
+
+  // hora de acostarse (Polar diario: acostarse) y hora en que Polar dice que te dormiste; las horas pasada la medianoche
+  // se grafican como 24+ para que la escala sea continua; más abajo = más tarde
+  const horaNum = h => { if (!h || !/^\d{1,2}:\d{2}/.test(h)) return null; const [a, b] = h.split(':').map(Number); const v = a + b / 60; return v < 18 ? v + 24 : v; };
+  const horaTxt = v => { const m = Math.round(v * 60) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  function renderDormir(F, pol) {
+    const s2 = css('--s2');
+    const mapa = {}; Object.keys(pol).forEach(f => { mapa[f] = { acost: horaNum(pol[f].acostarse), polar: horaNum(pol[f].sueno_inicio) }; });
+    const ds = [
+      { label: 'Polar: inicio del sueño', data: F.map(f => mapa[f]?.polar ?? null), showLine: false, pointRadius: 2.5, pointHoverRadius: 5, pointStyle: 'rectRot', pointBackgroundColor: 'transparent', pointBorderColor: css('--text-3'), pointBorderWidth: 1.2 },
+      { label: 'Me acosté', data: F.map(f => mapa[f]?.acost ?? null), showLine: false, pointRadius: 3, pointHoverRadius: 5, pointBackgroundColor: s2, pointBorderColor: s2, pointBorderWidth: 1.5 },
+      { label: 'Me acosté (media 7 días)', data: mediaMovil(F, mapa, 'acost'), borderColor: s2, backgroundColor: s2, borderWidth: 2.5, pointRadius: 0, tension: .3, spanGaps: true },
+    ];
+    leyenda('#lgDormir', [['Me acosté', s2, 'dot'], ['Media 7 días', s2, 'line'], ['Polar: inicio del sueño', css('--text-3'), 'dot']]);
+    const todas = Object.keys(mapa).filter(f => mapa[f].acost != null).sort();
+    const prom = n => { const v = todas.slice(-n).map(f => mapa[f].acost); return v.length ? horaTxt(mean(v)) : '–'; };
+    const tarde = todas.slice(-14).filter(f => mapa[f].acost >= 24.5).length;
+    $('#hintDormir').textContent = todas.length
+      ? `Promedio últimas 7 noches ${prom(7)}, últimas 30 ${prom(30)}. Pasadas las 00:30 en ${tarde} de las últimas ${Math.min(14, todas.length)} noches. Más abajo = más tarde. Cada punto está en el día en que despertás. Estimada con tu último paso antes de que Polar detecte el sueño, o con lo que anotaste.`
+      : 'Todavía no hay datos.';
+    const o = base(F, {
+      callbacks: {
+        title: it => { const f = F[it[0].dataIndex]; return `Noche del ${corta(addDays(f, -1))} al ${corta(f)}`; },
+        label: it => ` ${it.dataset.label}: ${horaTxt(it.raw)}`,
+        footer: it => { const p = pol[F[it[0].dataIndex]]; return p?.acostarse_fuente ? `Fuente: ${p.acostarse_fuente === 'nota' ? 'tu aclaración' : p.acostarse_fuente === 'ultimo paso' ? 'último paso del reloj' : 'inicio de Polar'}` : ''; },
+      },
+    });
+    o.plugins.tooltip.footerColor = css('--text-3');
+    o.scales.y.reverse = true;
+    o.scales.y.ticks.stepSize = 1; o.scales.y.ticks.maxTicksLimit = 8;
+    o.scales.y.ticks.callback = v => horaTxt(v);
+    o.scales.y.suggestedMin = 23; o.scales.y.suggestedMax = 27;
+    dibujar('chDormir', { type: 'line', data: { labels: F, datasets: ds }, options: o }, F.some(f => mapa[f]?.acost != null || mapa[f]?.polar != null),
+      'Todavía no hay horas de sueño en este período.');
+  }
+
+  function renderCintura(F, cint) {
+    const s1 = css('--s1');
+    const porDia = {}; cint.forEach(m => { porDia[m.fecha] = m.cintura_cm; });
+    const data = F.map(f => porDia[f] ?? null);
+    const o = base(F, { callbacks: { label: it => ` Cintura: ${fmt(it.raw)} cm` } });
+    dibujar('chCintura', {
+      type: 'line', options: o,
+      data: { labels: F, datasets: [{ label: 'Cintura', data, borderColor: s1, backgroundColor: s1, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, tension: .2, spanGaps: true }] },
+    }, data.some(v => v != null), 'Todavía no hay medidas en este período. Se cargan con /cintura en el bot.');
+  }
+
+  function renderProteina(F, prot) {
+    const s3 = css('--s3'), meta = CFG.META_PROTEINA;
+    const data = F.map(f => prot[f] ?? null);
+    const ds = [{ type: 'bar', label: 'Proteína', data, backgroundColor: s3, borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: false, maxBarThickness: 18 }];
+    const ley = [['Proteína anotada', s3]];
+    if (meta) { ds.push(metaDataset(F, meta, 'Meta')); ley.push([`Meta ${meta} g`, css('--text-3'), 'line']); }
+    leyenda('#lgProt', ley);
+    const dias = F.filter((f, i) => data[i] != null && f < hoy);
+    $('#hintProt').textContent = meta && dias.length
+      ? `Estimada con /comida. Meta cumplida ${dias.filter(f => prot[f] >= meta).length} de ${dias.length} días anotados (hoy no cuenta).`
+      : 'Estimada por día con /comida en el bot.';
+    const o = base(F, { zero: true, callbacks: { label: it => ` ${it.dataset.label}: ${Math.round(it.raw)} g` } });
+    dibujar('chProt', { type: 'bar', data: { labels: F, datasets: ds }, options: o }, data.some(v => v != null),
+      'Todavía no hay comidas anotadas en este período. Se cargan con /comida en el bot.');
+  }
+
+  // Barras apiladas por macro (proteína y carbos 4 kcal/g, grasa 9); el total del detalle es el estimado.
+  function renderKcal(F) {
+    const dia = {};
+    (DATA.comidas || []).forEach(c => {
+      if (!c.fecha || c.kcal == null) return;
+      const d = dia[c.fecha] = dia[c.fecha] || { kcal: 0, p: 0, c: 0, g: 0, n: 0 };
+      d.kcal += c.kcal; d.p += c.proteina_g || 0; d.c += c.carbs_g || 0; d.g += c.grasa_g || 0; d.n++;
+    });
+    const macros = [['Proteína', 'p', 4, css('--s3')], ['Carbohidratos', 'c', 4, css('--s1')], ['Grasa', 'g', 9, css('--s2')]];
+    const surface = css('--surface');
+    const ds = macros.map(([label, k, f, color], i) => ({
+      label, data: F.map(x => dia[x] ? dia[x][k] * f : null), backgroundColor: color,
+      borderColor: surface, borderWidth: { top: i < 2 ? 2 : 0 }, borderSkipped: false,
+      borderRadius: i === 2 ? { topLeft: 4, topRight: 4 } : 0, maxBarThickness: 22,
+    }));
+    const pend = (DATA.comidas || []).filter(c => c.estado === 'pendiente').length;
+    const llenos = F.filter(f => dia[f] && dia[f].n >= 3 && f < hoy);
+    const lleno = new Set(llenos);
+    ds.push(promSemanalDataset(F, f => lleno.has(f) ? dia[f].kcal : null));
+    leyenda('#lgKcal', macros.map(([l, , , c]) => [l, c]).concat([LEY_PROM()]));
+    const media = llenos.length ? Math.round(llenos.reduce((s, f) => s + dia[f].kcal, 0) / llenos.length) : null;
+    $('#hintKcal').textContent = (media ? `Media de ${media.toLocaleString('es-AR')} kcal/día en ${llenos.length} día${llenos.length === 1 ? '' : 's'} con 3 comidas o más. ` : '') +
+      'Estimadas por foto: tomalas como tendencia (±20–30 %), no como número exacto.' +
+      (pend ? ` Hay ${pend} foto${pend === 1 ? '' : 's'} sin analizar.` : '');
+    const o = base(F, {
+      stacked: true, zero: true,
+      callbacks: {
+        label: it => it.datasetIndex >= macros.length
+          ? ` ${it.dataset.label}: ${Math.round(it.raw).toLocaleString('es-AR')} kcal`
+          : ` ${it.dataset.label}: ${Math.round(it.raw)} kcal (${Math.round(it.raw / macros[it.datasetIndex][2])} g)`,
+        footer: it => {
+          const d = dia[F[it[0].dataIndex]];
+          return d ? `Total estimado: ${Math.round(d.kcal).toLocaleString('es-AR')} kcal · ${d.n} comida${d.n === 1 ? '' : 's'}` + (d.n < 3 ? ' (día incompleto)' : '') : '';
+        },
+      },
+    });
+    dibujar('chKcal', { type: 'bar', data: { labels: F, datasets: ds }, options: o }, Object.keys(dia).some(f => F.includes(f)),
+      pend ? `Hay ${pend} foto${pend === 1 ? '' : 's'} de comida esperando análisis.` : 'Todavía no hay comidas analizadas. Mandá fotos de lo que comés al bot.');
+  }
+
+  function renderSueno(F, pol) {
+    const fases = [['Profundo', 'sueno_profundo_h', css('--seq-5')], ['REM', 'sueno_rem_h', css('--seq-3')], ['Liviano', 'sueno_liviano_h', css('--seq-2')]];
+    const surface = css('--surface');
+    const ds = fases.map(([label, k, color], i) => ({
+      label, data: F.map(f => pol[f]?.[k] ?? null), backgroundColor: color,
+      borderColor: surface, borderWidth: { top: i < 2 ? 2 : 0 }, borderSkipped: false,
+      borderRadius: i === 2 ? { topLeft: 4, topRight: 4 } : 0, maxBarThickness: 22,
+    }));
+    // noches corregidas a mano: el total supera lo que Polar midió por fases
+    const resto = F.map(f => {
+      const p = pol[f];
+      const r = p?.sueno_h != null ? p.sueno_h - fases.reduce((a, [, k]) => a + (p[k] || 0), 0) : 0;
+      return r > 0.05 ? Math.round(r * 100) / 100 : null;
+    });
+    const hayResto = resto.some(v => v != null), colorResto = css('--text-3');
+    if (hayResto) {
+      ds[2].borderWidth = { top: 2 };
+      ds[2].borderRadius = c => resto[c.dataIndex] ? 0 : { topLeft: 4, topRight: 4 };
+      ds.push({ label: 'Sin fases', data: resto, backgroundColor: colorResto, borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 22 });
+    }
+    ds.push(promSemanalDataset(F, f => pol[f]?.sueno_h ?? null));
+    leyenda('#lgSueno', fases.map(([l, , c]) => [l, c]).concat(hayResto ? [['Sin fases', colorResto]] : [], [LEY_PROM()]));
+    const o = base(F, {
+      stacked: true, zero: true,
+      callbacks: {
+        label: it => ` ${it.dataset.label}: ${hm(it.raw)}`,
+        footer: it => {
+          const f = F[it[0].dataIndex], p = pol[f];
+          if (!p) return '';
+          const ns = (DATA.notas || []).filter(n => n.noche === addDays(f, -1)).map(n => '📝 ' + nombreNota(n));
+          if (nochesPadel().has(addDays(f, -1))) ns.unshift('🎾 Pádel esa noche');
+          return [`Total ${hm(p.sueno_h)} · puntaje ${p.sueno_score ?? '–'}`, `${p.sueno_inicio || ''} → ${p.sueno_fin || ''}`, ...ns];
+        },
+      },
+    });
+    o.plugins.tooltip.footerColor = css('--text');
+    o.scales.y.ticks.callback = v => v + ' h';
+    dibujar('chSueno', { type: 'bar', data: { labels: F, datasets: ds }, options: o }, F.some(f => pol[f]?.sueno_h != null));
+  }
+
+  function renderLinea(id, lg, F, pol, campo, label, unidad, color) {
+    leyenda(lg, [['Cada noche', color, 'dot'], ['Media 7 días', color, 'line']]);
+    const o = base(F, { callbacks: { label: it => ` ${it.dataset.label}: ${fmt(it.raw, it.datasetIndex ? 1 : 0)} ${unidad}` } });
+    dibujar(id, { type: 'line', options: o, data: { labels: F, datasets: serieConMedia(F, pol, campo, label, color) } },
+      F.some(f => pol[f]?.[campo] != null));
+  }
+
+  function renderPasos(F, pol) {
+    const s1 = css('--s1');
+    const data = F.map(f => pol[f]?.pasos ?? null);
+    const ds = [{ type: 'bar', label: 'Pasos', data, backgroundColor: s1, borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: false, maxBarThickness: 18 }];
+    const ley = [['Pasos por día', s1]];
+    if (CFG.META_PASOS) { ds.push(metaDataset(F, CFG.META_PASOS, 'Meta')); ley.push([`Meta ${CFG.META_PASOS.toLocaleString('es-AR')}`, css('--text-3'), 'line']); }
+    ds.push(promSemanalDataset(F, f => f < hoy ? pol[f]?.pasos ?? null : null));
+    ley.push(LEY_PROM());
+    leyenda('#lgPasos', ley);
+    const dias = F.filter((f, i) => data[i] != null && f < hoy);
+    const cumplidos = dias.filter(f => pol[f].pasos >= (CFG.META_PASOS || 0)).length;
+    $('#hintPasos').textContent = CFG.META_PASOS && dias.length ? `Meta cumplida ${cumplidos} de ${dias.length} días en el período (hoy no cuenta, el día no terminó).` : 'Pasos diarios según el reloj.';
+    const o = base(F, { zero: true, callbacks: { label: it => ` ${it.dataset.label}: ${Number(it.raw).toLocaleString('es-AR')}` } });
+    dibujar('chPasos', { type: 'bar', data: { labels: F, datasets: ds }, options: o }, data.some(v => v != null));
+  }
+
+  // Subidas de escalera: una barra por subida (segundos por piso, menos es mejor) y la FC pico como puntos
+  function renderEscaleras() {
+    const sub = (DATA.escaleras || []).filter(e => e.s_por_piso != null)
+      .sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.n || 1) - (b.n || 1));
+    const etiq = sub.map(e => `${corta(e.fecha)}${sub.filter(x => x.fecha === e.fecha).length > 1 ? ' (' + (e.n || 1) + ')' : ''}`);
+    const s1 = css('--s1'), s2 = css('--s2'), grid = css('--grid'), txt = css('--text-3');
+    leyenda('#lgEsc', [['Segundos por piso', s1], ['FC pico', s2, 'dot']]);
+    const pisos = sub.reduce((t, e) => t + (e.pisos || 0), 0);
+    $('#hintEsc').textContent = sub.length
+      ? `${sub.length} subidas, ${pisos} pisos medidos. Menos segundos por piso es más rápido; la FC es del reloj de muñeca (poco confiable en algunas subidas).`
+      : 'Todavía no hay subidas registradas.';
+    const ds = [
+      { type: 'bar', label: 'Segundos por piso', data: sub.map(e => e.s_por_piso), backgroundColor: s1, borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: false, maxBarThickness: 36, yAxisID: 'y', order: 2 },
+      { type: 'line', label: 'FC pico', data: sub.map(e => e.fc_pico), borderColor: s2, backgroundColor: s2, showLine: false, pointRadius: 5, pointHoverRadius: 6, yAxisID: 'y2', order: 1 },
+    ];
+    const o = {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: css('--surface'), titleColor: css('--text'), bodyColor: css('--text-2'),
+          borderColor: css('--border'), borderWidth: 1, padding: 10, boxPadding: 4, usePointStyle: true,
+          callbacks: {
+            title: it => larga(sub[it[0].dataIndex].fecha),
+            label: it => it.datasetIndex ? ` FC pico: ${fmt(it.raw, 0)} lpm` : ` ${fmt(it.raw, 1)} s por piso`,
+            afterBody: it => { const e = sub[it[0].dataIndex]; return [
+              `${e.pisos} pisos en ${Math.floor(e.subida_s / 60)}:${String(Math.round(e.subida_s % 60)).padStart(2, '0')}`,
+              `FC media ${fmt(e.fc_prom, 0)} lpm`,
+              e.fc_60s != null ? `FC 1 min tras el pico: ${fmt(e.fc_60s, 0)} lpm` : null,
+            ].filter(Boolean); },
+          },
+        },
+      },
+      scales: {
+        x: { grid: { display: false }, border: { color: grid }, ticks: { color: txt, maxRotation: 0 } },
+        y: { position: 'left', beginAtZero: true, grid: { color: grid }, border: { display: false }, ticks: { color: txt, maxTicksLimit: 5 }, title: { display: true, text: 's/piso', color: txt } },
+        y2: { position: 'right', min: 80, grid: { display: false }, border: { display: false }, ticks: { color: txt, maxTicksLimit: 5 }, title: { display: true, text: 'lpm', color: txt } },
+      },
+    };
+    dibujar('chEsc', { type: 'bar', data: { labels: etiq, datasets: ds }, options: o }, sub.length > 0, 'Todavía no hay subidas registradas.');
+  }
+
+  function renderCal(balDia, pol, ej) {
+    const ejDia = {}; ej.forEach(e => { ejDia[e.fecha] = (ejDia[e.fecha] || 0) + 1; });
+    // arranca un lunes, 16 semanas
+    const h = parse(hoy); const dow = (h.getDay() + 6) % 7;
+    const inicio = addDays(hoy, -dow - 7 * 15);
+    let html = '';
+    for (let i = 0; i < 16 * 7; i++) {
+      const f = addDays(inicio, i);
+      if (f > hoy) { html += '<div class="c fut"></div>'; continue; }
+      const p = !!balDia[f], s = (pol[f]?.pasos ?? 0) >= (CFG.META_PASOS || Infinity) && f < hoy, e = !!ejDia[f];
+      const n = p + s + e;
+      const det = [p ? 'pesaje' : null, s ? 'meta de pasos' : null, e ? 'entrenamiento' : null].filter(Boolean).join(', ') || 'nada registrado';
+      html += `<div class="c l${n}" title="${larga(f)}: ${det}" aria-label="${larga(f)}: ${det}"></div>`;
+    }
+    $('#cal').innerHTML = html;
+  }
+
+  function renderTablas(bal, ej) {
+    const ult = bal.slice(-14).reverse();
+    $('#tbPesajes').innerHTML = ult.length
+      ? `<thead><tr><th>Fecha</th><th>Peso</th><th>Grasa</th><th>Músc.</th><th>Visc.</th><th>RM</th></tr></thead><tbody>` +
+        ult.map(o => `<tr${o.ayunas === false ? ' class="sub" title="No fue en ayunas: no cuenta para medias"' : ''}><td>${larga(o.fecha)} <span class="sub">${o.hora || ''}${o.ayunas === false ? ' · 🍽 no en ayunas' : ''}</span></td><td class="num">${fmt(o.peso)}</td><td class="num">${fmt(o.grasa)}</td><td class="num">${fmt(o.musculo)}</td><td class="num">${fmt(o.visceral, 0)}</td><td class="num">${o.rm ?? '–'}</td></tr>`).join('') + '</tbody>'
+      : '<tbody><tr><td class="sub">Sin pesajes todavía.</td></tr></tbody>';
+    const ue = ej.slice(-12).reverse();
+    $('#tbEj').innerHTML = ue.length
+      ? `<thead><tr><th>Fecha</th><th>Tipo</th><th>Duración</th><th>Esfuerzo</th><th>kcal</th><th>FC prom.</th></tr></thead><tbody>` +
+        ue.map(e => `<tr><td>${larga(e.fecha)}</td><td title="${esc(e.detalle || '')}">${esc(e.nombre)}</td><td class="num">${e.duracion_min != null ? Math.round(e.duracion_min) + ' min' : '–'}</td><td class="num">${e.rpe != null ? e.rpe + '/10' : '–'}</td><td class="num">${e.kcal ?? '–'}</td><td class="num">${e.fc_prom ?? '–'}</td></tr>`).join('') + '</tbody>'
+      : '<tbody><tr><td class="sub" style="white-space:normal">Todavía no hay entrenamientos. Se suman las sesiones que inicies en el reloj y las que anotes con /gym.</td></tr></tbody>';
+  }
+
+  // ---------- entrenamientos y comidas ----------
+  // Mismos códigos que el bot (/gym). Los de fuerza cuentan para la meta de 3 por semana.
+  const GYM = { superior: '💪 Tren superior', inferior: '🦵 Tren inferior', completo: '🏋️ Cuerpo completo', cardio: '🚴 Cardio', padel: '🎾 Pádel', otro: '✍️ Otro' };
+  const FUERZA = ['superior', 'inferior', 'completo'];
+  const esPadel = d => /padel|paddle/i.test(d || '');
+  const nombreDeporte = s => (s || '').toLowerCase().replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
+
+  // Sesiones del reloj + las anotadas con /gym. Si el mismo día hay una del reloj del mismo tipo
+  // (pádel con pádel, gimnasio con lo demás), es la misma sesión: se juntan (FC y kcal del reloj, tipo y esfuerzo del bot).
+  function entrenamientos() {
+    const todos = (DATA.ejercicios || []).map(e => ({ ...e, tipo: esPadel(e.deporte) ? 'padel' : null, nombre: nombreDeporte(e.deporte), rpe: null }));
+    (DATA.gym || []).filter(g => g.fecha && g.tipo).forEach(g => {
+      const par = todos.find(e => e.fecha === g.fecha && !e._bot && esPadel(e.deporte) === (g.tipo === 'padel'));
+      if (par) Object.assign(par, { _bot: true, tipo: g.tipo, nombre: GYM[g.tipo] || g.tipo, rpe: g.rpe, detalle: g.detalle, duracion_min: par.duracion_min ?? g.duracion_min });
+      else todos.push({ fecha: g.fecha, inicio: g.hora || '', tipo: g.tipo, nombre: GYM[g.tipo] || g.tipo, duracion_min: g.duracion_min, rpe: g.rpe, detalle: g.detalle, kcal: null, fc_prom: null, _bot: true });
+    });
+    return todos.sort((a, b) => (a.fecha + (a.inicio || '')).localeCompare(b.fecha + (b.inicio || '')));
+  }
+
+  // Noches (fecha de la tarde/noche) con pádel, del reloj o de /gym
+  function nochesPadel() {
+    return new Set(entrenamientos().filter(e => e.tipo === 'padel').map(e => e.fecha));
+  }
+
+  function proteinaPorDia() {
+    const m = {};
+    (DATA.comidas || []).forEach(c => { if (c.fecha && c.proteina_g != null) m[c.fecha] = (m[c.fecha] || 0) + c.proteina_g; });
+    return m;
+  }
+
+  // ---------- notas de hábitos ----------
+  // Mismo catálogo que el bot (telegram_bot.gs). "otra" = texto libre en el detalle.
+  const ACCIONES = [
+    ['te', '🍵 Té (tilo / Ensueño)'], ['diclofenac', '💊 Diclofenac + pridinol'],
+    ['alcohol', '🍷 Alcohol'], ['siesta', '😴 Siesta'],
+  ];
+  // la cena se guarda con un código por variante (así se compara cada una) y el detalle es qué comiste
+  const CENAS = [['cena_normal', '🍽 Cena normal'], ['cena_mucho', '🍽 Cena abundante'], ['cena_pesada', '🍽 Cena pesada']];
+  const ACC = Object.fromEntries(ACCIONES.concat(CENAS));
+  const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
+  // te_tilo / ensueno eran botones separados al principio: cuentan como el mismo té
+  const ALIAS = { te_tilo: 'te', ensueno: 'te' };
+  const claveNota = n => ALIAS[n.accion] || (n.accion === 'otra' ? 'otra:' + String(n.detalle || '').toLowerCase().trim() : n.accion);
+  const nombreNota = n => n.accion === 'otra' ? `✍️ ${n.detalle}` : `${ACC[ALIAS[n.accion] || n.accion] || n.accion}${n.detalle ? ' — ' + n.detalle : ''}`;
+  // antes de las 6 la "noche" es la de ayer (igual que el bot)
+  const nocheActual = () => { const d = new Date(); return d.getHours() < 6 ? addDays(iso(d), -1) : iso(d); };
+  let notaAccion = null, cenaTipo = null;
+
+  $('#chipsNota').innerHTML = ACCIONES.map(([c, t]) => `<button type="button" class="chip" data-acc="${c}" aria-pressed="false">${t}</button>`).join('');
+  function elegirAccion(c) {
+    notaAccion = c;
+    document.querySelectorAll('[data-acc]').forEach(x => x.setAttribute('aria-pressed', x.dataset.acc === c));
+    $('#notaDet').placeholder = c === 'otra' ? '¿Qué hiciste? (obligatorio)' : c === 'cena' ? '¿Qué cenaste y a qué hora?' : 'Detalle opcional (cantidad, hora…)';
+    $('#cenaRow').hidden = c !== 'cena';
+    elegirCena(null);
+  }
+  function elegirCena(t) {
+    cenaTipo = t;
+    document.querySelectorAll('[data-cena]').forEach(x => x.setAttribute('aria-pressed', x.dataset.cena === t));
+  }
+  document.querySelectorAll('[data-cena]').forEach(b => b.addEventListener('click', () => { elegirCena(b.dataset.cena); $('#notaDet').focus(); }));
+  $('#chipsNota').addEventListener('click', e => {
+    const b = e.target.closest('[data-acc]'); if (!b) return;
+    elegirAccion(notaAccion === b.dataset.acc ? null : b.dataset.acc);
+    if (notaAccion === 'otra') $('#notaDet').focus();
+  });
+  function setNoche(fecha) {
+    $('#notaFecha').value = fecha; $('#notaFecha').max = nocheActual();
+    document.querySelectorAll('[data-noche]').forEach(b => b.setAttribute('aria-pressed', addDays(nocheActual(), +b.dataset.noche) === fecha));
+  }
+  document.querySelectorAll('[data-noche]').forEach(b => b.addEventListener('click', () => setNoche(addDays(nocheActual(), +b.dataset.noche))));
+  $('#notaFecha').addEventListener('change', e => setNoche(e.target.value || nocheActual()));
+  setNoche(nocheActual());
+
+  async function llamarApi(cuerpo) {
+    if (DEMO) {
+      if (cuerpo.accion === 'anotar') return { ok: true, nota: { id: 'demo' + Date.now(), fecha: hoy, hora: '', origen: 'web', ...cuerpo.nota } };
+      return { ok: true };
+    }
+    const r = await fetch(CFG.API_URL, { method: 'POST', body: JSON.stringify({ ...cuerpo, clave: store.get(KEY_STORE) }) });
+    if (!r.ok) throw new Error('La API respondió ' + r.status);
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error === 'clave' ? 'Clave vencida: salí y volvé a entrar.' : (d.error || 'No se pudo guardar'));
+    return d;
+  }
+
+  $('#notaBtn').addEventListener('click', async () => {
+    const detalle = $('#notaDet').value.trim(), noche = $('#notaFecha').value || nocheActual();
+    if (!notaAccion) { $('#notaMsg').textContent = 'Elegí qué querés anotar.'; return; }
+    if (notaAccion === 'otra' && !detalle) { $('#notaMsg').textContent = 'Escribí qué hiciste.'; $('#notaDet').focus(); return; }
+    if (notaAccion === 'cena' && !cenaTipo) { $('#notaMsg').textContent = 'Elegí cómo fue la cena: normal, mucho o pesada.'; return; }
+    const accion = notaAccion === 'cena' ? 'cena_' + cenaTipo : notaAccion;
+    const b = $('#notaBtn'); b.disabled = true; $('#notaMsg').textContent = 'Guardando…';
+    try {
+      const d = await llamarApi({ accion: 'anotar', nota: { accion, detalle, noche } });
+      (DATA.notas = DATA.notas || []).push(d.nota);
+      $('#notaMsg').textContent = `✓ Anotado para la noche del ${larga(d.nota.noche)}.`;
+      $('#notaDet').value = ''; elegirAccion(null);
+      render();
+    } catch (err) { $('#notaMsg').textContent = err.message; }
+    b.disabled = false;
+  });
+
+  $('#notasList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-borrar]'); if (!b) return;
+    const n = (DATA.notas || []).find(x => String(x.id) === b.dataset.borrar);
+    if (!n || !confirm(`¿Borrar "${nombreNota(n)}" de la noche del ${larga(n.noche)}?`)) return;
+    try {
+      await llamarApi({ accion: 'borrar_nota', id: n.id });
+      DATA.notas = DATA.notas.filter(x => x !== n);
+      render();
+    } catch (err) { alert(err.message); }
+  });
+
+  // Solo los hábitos fijos que afectan el sueño (el pádel sale del reloj). Las demás notas ("otra", cenas,
+  // comidas, aclaraciones) quedan en la planilla para Claude, pero no se muestran acá.
+  const HABITOS = new Set(['te', 'alcohol', 'siesta', 'diclofenac']);
+
+  function renderNotas(pol) {
+    const notas = (DATA.notas || []).filter(n => n.noche && HABITOS.has(ALIAS[n.accion] || n.accion))
+      .sort((a, b) => (b.noche + (b.hora || '')).localeCompare(a.noche + (a.hora || '')));
+    let html = '', noche = '';
+    notas.slice(0, 40).forEach(n => {
+      if (n.noche !== noche) {
+        noche = n.noche;
+        const p = pol[addDays(noche, 1)];
+        html += `<li class="noche">Noche del ${larga(noche)}${p?.sueno_score != null ? ` · sueño ${p.sueno_score} pts, ${hm(p.sueno_h)}` : ''}</li>`;
+      }
+      html += `<li><span class="det">${esc(nombreNota(n))}</span><button data-borrar="${esc(n.id)}" title="Borrar" aria-label="Borrar nota">✕</button></li>`;
+    });
+    $('#notasList').innerHTML = html || '<li class="sub">Todavía no hay notas.</li>';
+
+    // Efecto: noches con sueño registrado al día siguiente. Pádel: todas las noches con datos de Polar;
+    // hábitos: desde la primera nota, sin noches de pádel; diclofenac: solo noches de pádel.
+    const padel = nochesPadel();
+    const conSueno = f => pol[addDays(f, 1)]?.sueno_score != null;
+    const fechasPol = Object.keys(pol).sort();
+    const todas = fechasPol.length ? dias(addDays(fechasPol[0], -1), addDays(hoy, -1)).filter(conSueno) : [];
+    const inicio = notas.length ? notas[notas.length - 1].noche : null;
+    const noches = inicio ? todas.filter(f => f >= inicio) : [];
+    const hayPadel = noches.some(f => padel.has(f));
+    const porNoche = {};
+    notas.forEach(n => { (porNoche[n.noche] = porNoche[n.noche] || new Set()).add(claveNota(n)); });
+    const filas = [...new Set(notas.map(claveNota))]
+      .map(k => {
+        // sin pádel registrado no hay con qué separar: se usan todas
+        const base = !hayPadel ? noches : k === 'diclofenac' ? noches.filter(f => padel.has(f)) : noches.filter(f => !padel.has(f));
+        const cual = !hayPadel ? '' : k === 'diclofenac' ? 'solo noches de pádel' : 'sin noches de pádel';
+        return { k, cual, con: base.filter(f => porNoche[f]?.has(k)), sin: base.filter(f => !porNoche[f]?.has(k)) };
+      })
+      .filter(r => r.con.length).sort((a, b) => b.con.length - a.con.length);
+    if (todas.some(f => padel.has(f))) {
+      filas.unshift({ k: 'padel', cual: 'todas las noches', con: todas.filter(f => padel.has(f)), sin: todas.filter(f => !padel.has(f)) });
+    }
+    if (!filas.length) {
+      $('#tbEfecto').innerHTML = `<tbody><tr><td class="sub" style="white-space:normal">${notas.length
+        ? 'Todavía no hay noches con nota y sueño registrado (el sueño llega cuando sincronizás el reloj).'
+        : 'Cuando empieces a anotar hábitos, acá vas a ver cómo dormiste las noches con y sin cada uno.'}</td></tr></tbody>`;
+      return;
+    }
+    // [título, campo, decimales, menos es mejor, formato]
+    const metricas = [
+      ['Puntaje', 'sueno_score', 0, false, v => fmt(v, 0)], ['Duración', 'sueno_h', 1, false, hm],
+      ['HRV', 'hrv', 0, false, v => fmt(v, 0) + ' ms'], ['FC noche', 'fc_noche', 0, true, v => fmt(v, 0) + ' lpm'],
+      ['Interrupc.', 'interrupciones_min', 0, true, v => fmt(v, 0) + ' min'],
+    ];
+    const prom = (fs, campo) => mean(fs.map(f => pol[addDays(f, 1)]?.[campo] ?? null));
+    $('#tbEfecto').innerHTML = `<thead><tr><th>Hábito</th><th>Noches con / sin</th>${metricas.map(m => `<th>${m[0]}</th>`).join('')}</tr></thead><tbody>` +
+      filas.map(({ k, cual, con, sin }) => {
+        const nombre = k === 'padel' ? '🎾 Pádel' : k.startsWith('otra:') ? '✍️ ' + k.slice(5) : (ACC[k] || k);
+        const celdas = metricas.map(([, campo, dec, menos, f]) => {
+          const a = prom(con, campo), b = prom(sin, campo);
+          if (a == null) return '<td>–</td>';
+          // la duración se compara en horas con 1 decimal
+          return `<td class="num">${f(a)}<br><span class="small">${b != null ? delta(a - b, dec, menos) : ''}</span></td>`;
+        }).join('');
+        const notas2 = [cual, con.length < 10 ? `faltan ${10 - con.length} noches` : ''].filter(Boolean).join(' · ');
+        return `<tr><td>${esc(nombre)}${notas2 ? `<br><span class="sub">${notas2}</span>` : ''}</td><td class="num">${con.length} / ${sin.length}</td>${celdas}</tr>`;
+      }).join('') + '</tbody>';
+  }
+
+  // redibujar si cambia el tema del sistema
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => DATA && render());
+
+  // ---------- arranque ----------
+  if (DEMO) { $('#pw').required = false; $('#pw').placeholder = 'Modo demo: cualquier cosa'; }
+  const guardada = store.get(KEY_STORE);
+  if (guardada) {
+    entrar(guardada, !!(() => { try { return localStorage.getItem(KEY_STORE); } catch { return null; } })())
+      .catch(err => { $('#loginErr').textContent = err.message; });
+  }
+})();
+</script>
+</body>
+</html>
